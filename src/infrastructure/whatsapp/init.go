@@ -8,6 +8,7 @@ import (
 
 	"github.com/aldinokemal/go-whatsapp-web-multidevice/config"
 	domainChatStorage "github.com/aldinokemal/go-whatsapp-web-multidevice/domains/chatstorage"
+	"github.com/sirupsen/logrus"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -120,9 +121,7 @@ func InitWaCLI(ctx context.Context, storeContainer, keysStoreContainer *sqlstore
 	dm := InitializeDeviceManager(storeContainer, keysStoreContainer, deviceRepo)
 	if dm != nil && instanceID != "" {
 		dm.EnsureDefault(instance)
-		instance.SetOnLoggedOut(func(deviceID string) {
-			dm.RemoveDevice(deviceID)
-		})
+		instance.SetOnLoggedOut(loggedOutCleanup(dm, client))
 	}
 
 	globalStateMu.Lock()
@@ -132,4 +131,16 @@ func InitWaCLI(ctx context.Context, storeContainer, keysStoreContainer *sqlstore
 	globalStateMu.Unlock()
 
 	return client
+}
+
+// loggedOutCleanup is the remote-logout callback of the client InitWaCLI makes. Besides the event's own instance
+// (deviceID, the store JID) it removes every registered device that shares the client: the one the API created and
+// knows by its own ID, which would otherwise keep the dead client (see DeviceManager.RemoveDevicesUsingClient).
+func loggedOutCleanup(dm *DeviceManager, client *whatsmeow.Client) func(deviceID string) {
+	return func(deviceID string) {
+		dm.RemoveDevice(deviceID)
+		if removed := dm.RemoveDevicesUsingClient(client); len(removed) > 0 {
+			logrus.Warnf("[REMOTE_LOGOUT] Removed devices sharing the logged-out client: %v", removed)
+		}
+	}
 }

@@ -134,6 +134,35 @@ func (m *DeviceManager) RemoveDevice(id string) {
 	}
 }
 
+// RemoveDevicesUsingClient removes every registered device that holds client, whatever its ID, and returns their IDs.
+//
+// After a restart the client InitWaCLI makes is shared: its events reach InitWaCLI's own instance (ID = the store JID),
+// while EnsureDefault and loadFromRegistry hand the same client to the device the API created (a UUID). A remote logout
+// that removed only the event's instance left that device with the dead client, so every QR request for it failed with
+// "invalid use of deleted device" until it was deleted by hand (production 3-10 Dec 2026).
+func (m *DeviceManager) RemoveDevicesUsingClient(client *whatsmeow.Client) []string {
+	if m == nil || client == nil {
+		return nil
+	}
+
+	m.mu.Lock()
+	var removed []string
+	for id, inst := range m.devices {
+		if inst != nil && inst.GetClient() == client {
+			delete(m.devices, id)
+			removed = append(removed, id)
+		}
+	}
+	m.mu.Unlock()
+
+	if m.storage != nil {
+		for _, id := range removed {
+			_ = m.storage.DeleteDeviceRecord(id)
+		}
+	}
+	return removed
+}
+
 // PurgeDevice cleanly logs out a device, removes its persisted records (store/keys),
 // deletes its chatstorage data, and removes it from the in-memory registry.
 func (m *DeviceManager) PurgeDevice(ctx context.Context, deviceID string) error {
